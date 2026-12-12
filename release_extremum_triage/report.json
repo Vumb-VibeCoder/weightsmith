@@ -1,0 +1,129 @@
+{
+  "name": "extremum_triage",
+  "verify": {
+    "passed": true,
+    "sequences": 9330,
+    "positions": 44790,
+    "wrong": 0,
+    "refused": 0,
+    "margins": {
+      "count": 44790,
+      "min_margin": 0.9999999999962608,
+      "p05_margin": 0.9999999999962608,
+      "median_margin": 0.9999999999962608,
+      "max_margin": 1.0,
+      "refused": 0,
+      "worst_case": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        0,
+        0.9999999999962608
+      ]
+    },
+    "mutation": {
+      "head_caught": 58,
+      "head_total": 58,
+      "head_missed": [],
+      "mlp_caught": 28,
+      "mlp_total": 28,
+      "mlp_missed": [],
+      "caught": 86,
+      "total": 86,
+      "all_caught": true
+    },
+    "quantization": {
+      "fp32": {
+        "total": 44790,
+        "wrong": 0,
+        "refused": 0,
+        "accuracy": 1.0,
+        "min_margin": 0.9999999999962608,
+        "pass": true
+      },
+      "fp16": {
+        "total": 44790,
+        "wrong": 0,
+        "refused": 0,
+        "accuracy": 1.0,
+        "min_margin": 0.9999999999962608,
+        "pass": true
+      },
+      "int8": {
+        "total": 44790,
+        "wrong": 0,
+        "refused": 0,
+        "accuracy": 1.0,
+        "min_margin": 0.984251968503937,
+        "pass": true
+      }
+    },
+    "edges": {
+      "checks": {
+        "reject_len_gt_L": true,
+        "reject_tok_eq_V": true,
+        "reject_tok_neg": true,
+        "reject_float": true,
+        "reject_bool": true,
+        "reject_str": true,
+        "accept_empty": true,
+        "md5_deterministic": true,
+        "extra_roundtrip": true,
+        "reload_exact": true
+      },
+      "all_passed": true,
+      "md5": "64c6c7f53b2a2ed8000a6b8d8519bc2f",
+      "file_bytes": 38344
+    }
+  },
+  "benchmark": {
+    "build_ms": 0.664,
+    "num_seqs": 9330,
+    "total_s": 1.3347,
+    "throughput_seq_s": 6990.1,
+    "latency_mean_us": 141.37,
+    "latency_p50_us": 129.58,
+    "latency_p95_us": 196.34,
+    "latency_p99_us": 243.53,
+    "peak_ram_kb": 6.66,
+    "params": {
+      "layers": 2,
+      "heads": 2,
+      "d_model": 33,
+      "head_params": 8712,
+      "head_nnz": 58,
+      "mlp_params": 536,
+      "mlp_nnz": 28,
+      "total_params": 9248,
+      "total_nnz": 86,
+      "sparsity_pct": 99.07
+    }
+  },
+  "exports": {
+    "safetensors": "release_extremum_triage/extremum_triage.safetensors",
+    "onnx": {
+      "path": "release_extremum_triage/extremum_triage.onnx",
+      "bytes": 41589,
+      "nodes": 43,
+      "initializers": 27,
+      "opset": 13
+    },
+    "c": {
+      "path": "release_extremum_triage/extremum_triage.c",
+      "bytes": 60654,
+      "lines": 37
+    },
+    "pytorch": {
+      "dir": "release_extremum_triage/pytorch",
+      "config": "release_extremum_triage/pytorch/config.json",
+      "weights": "release_extremum_triage/pytorch/model.safetensors",
+      "model_py": "release_extremum_triage/pytorch/model.py",
+      "weights_bytes": 38328
+    },
+    "tokenized_safetensors": "release_extremum_triage/extremum_triage.tokenized.safetensors"
+  }
+}

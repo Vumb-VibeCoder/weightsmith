@@ -1,0 +1,45 @@
+{
+  "model_type": "weightsmith_transformer",
+  "vocab_size": 6,
+  "max_position_embeddings": 5,
+  "hidden_size": 33,
+  "causal": false,
+  "extra_blocks": [
+    [
+      "frac_hi",
+      1
+    ],
+    [
+      "frac_lo",
+      1
+    ],
+    [
+      "hi_oh",
+      2
+    ],
+    [
+      "lo_oh",
+      2
+    ]
+  ],
+  "block_offsets": {
+    "tok": 0,
+    "pos": 7,
+    "prev": 13,
+    "out": 20,
+    "frac_hi": 27,
+    "frac_lo": 28,
+    "hi_oh": 29,
+    "lo_oh": 31
+  },
+  "layers": [
+    {
+      "num_heads": 2,
+      "mlp_dim": 4
+    },
+    {
+      "num_heads": 0,
+      "mlp_dim": 4
+    }
+  ]
+}

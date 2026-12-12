@@ -1,0 +1,21 @@
+{
+  "name": "extremum_triage",
+  "V": 6,
+  "L": 5,
+  "causal": false,
+  "tokenizer": ["P0", "P1", "P2", "P3", "P4", "P5"],
+  "out_labels": ["MID", "MAX", "MIN", "FLAT"],
+  "ops": [
+    {"op": "count_cmp", "cmp": ">", "out": "frac_hi"},
+    {"op": "count_cmp", "cmp": "<", "out": "frac_lo"},
+    {"op": "is_peak", "from": "frac_hi", "out": "hi_oh"},
+    {"op": "is_peak", "from": "frac_lo", "out": "lo_oh"},
+    {
+      "op": "pair_map",
+      "a": "hi_oh",
+      "b": "lo_oh",
+      "expr": "3 if (a == 1 and b == 1) else (1 if a == 1 else (2 if b == 1 else 0))",
+      "out": "out"
+    }
+  ]
+}

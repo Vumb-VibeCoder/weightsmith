@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "weightsmith"
+version = "2.0.0"
+description = "Zero-dependency NumPy toolkit & 20 agent skills for compiling rule-written transformers, bilingual emotion models, verified weights, ONNX/C99/PyTorch exports, and a Runtime Plug-in App Shell."
+readme = "README.md"
+license = {text = "MIT"}
+authors = [{name = "ASA"}]
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24"]
+
+[project.optional-dependencies]
+onnx = ["onnxruntime>=1.16"]
+
+[project.scripts]
+weightsmith = "weightsmith.cli:main"
+weightsmith-compile = "weightsmith.spec_compile:main"
+weightsmith-app = "weightsmith.app:main"
+
+[tool.setuptools.packages.find]
+include = ["weightsmith*"]
