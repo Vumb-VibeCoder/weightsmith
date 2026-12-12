@@ -163,8 +163,15 @@ class ContrastiveSemanticEncoder:
 
     def _sparse_vec(self, text: str) -> tuple[list[int], np.ndarray]:
         feats = extract_features(text, use_char=True, use_concepts=True)
+        # Measure fraction of lexical content words (f:...) that exist in vocab (OOV damping!)
+        content_feats = [f for f in feats if f.startswith("f:") and f != "f:<ENT>"]
+        if content_feats:
+            known_content = sum(1 for f in content_feats if f in self.v2i)
+            oov_damp = math.sqrt(known_content / len(content_feats))
+        else:
+            oov_damp = 1.0
         counts = Counter(f for f in feats if f in self.v2i)
-        if not counts:
+        if not counts or oov_damp == 0.0:
             return [], np.empty(0, dtype=np.float64)
         idxs, vals = [], []
         for f, cnt in counts.items():
@@ -174,7 +181,7 @@ class ContrastiveSemanticEncoder:
         v = np.array(vals, dtype=np.float64)
         nrm = float(np.linalg.norm(v))
         if nrm > 1e-12:
-            v /= nrm
+            v = (v / nrm) * oov_damp
         return idxs, v
 
     def score_all(self, text: str) -> tuple[np.ndarray, float]:
@@ -280,11 +287,12 @@ class ContrastiveSemanticEncoder:
 class NeuralKnowledgeReasoner:
     """Compiles a World-Knowledge Graph + Open-Language Query Parser into ONE `.safetensors` file.
 
-    Multi-hop reasoning is exact matrix composition:
+    Uses O(|Edges|) Sparse CSR Relation Matrices (`rel_ptr`, `edge_src`, `edge_dst`) instead of
+    O(R * |E|^2) dense matrices — scaling effortlessly to 20,000+ entities in < 1 MB:
         v_k = W_{r_k} @ ... @ W_{r_1} @ v_{e_0}
-    Neuro-symbolic type checking: validates top semantically plausible intents (score >= tau_sim)
-    against the compiled relation matrices, pruning type-impossible paths while strictly refusing
-    unknown entities, missing edges, and out-of-knowledge questions.
+    Neuro-symbolic type checking validates top semantically plausible intents (score >= tau_sim)
+    against the sparse relation operator, strictly refusing unknown entities, missing edges,
+    and out-of-knowledge questions.
     """
 
     def __init__(
@@ -292,7 +300,9 @@ class NeuralKnowledgeReasoner:
         entities: list[str],
         entity_aliases: dict[str, list[str]],
         relations: list[str],
-        W_rel: np.ndarray,
+        rel_ptr: np.ndarray,
+        edge_src: np.ndarray,
+        edge_dst: np.ndarray,
         intent_encoder: ContrastiveSemanticEncoder,
         intent_to_chain: dict[str, list[str]],
         tau_sim: float = 0.25,
@@ -303,48 +313,84 @@ class NeuralKnowledgeReasoner:
         self.entity_aliases = {e: list(als) for e, als in entity_aliases.items()}
         self.relations = list(relations)
         self.r2i = {r: i for i, r in enumerate(self.relations)}
-        self.W_rel = W_rel.astype(np.float64)
+        self.rel_ptr = np.asarray(rel_ptr, dtype=np.int64)
+        self.edge_src = np.asarray(edge_src, dtype=np.int64)
+        self.edge_dst = np.asarray(edge_dst, dtype=np.int64)
         self.intent_encoder = intent_encoder
         self.intent_to_chain = {k: list(v) for k, v in intent_to_chain.items()}
         self.tau_sim = float(tau_sim)
         self.tau_margin = float(tau_margin)
 
-        alias_pairs = []
+        # Build fast O(degree) adjacency maps from the sparse CSR edge arrays (forward & inverse)
+        self._fwd: list[dict[int, list[int]]] = []
+        self._inv: list[dict[int, list[int]]] = []
+        for r_idx in range(len(self.relations)):
+            s, e = int(self.rel_ptr[r_idx]), int(self.rel_ptr[r_idx + 1])
+            fwd_r: dict[int, list[int]] = {}
+            inv_r: dict[int, list[int]] = {}
+            for src, dst in zip(self.edge_src[s:e].tolist(), self.edge_dst[s:e].tolist()):
+                fwd_r.setdefault(src, []).append(dst)
+                inv_r.setdefault(dst, []).append(src)
+            self._fwd.append(fwd_r)
+            self._inv.append(inv_r)
+
+        # Fast token-indexed alias matcher (O(query_len^2) instead of O(|Entities|) scan!)
+        self._alias_map: dict[str, str] = {}
+        self._max_alias_words = 1
+        for ent in self.entities:
+            na = norm_text(ent)
+            if na:
+                self._alias_map[na] = ent
+                self._max_alias_words = max(self._max_alias_words, len(na.split()))
         for ent, als in self.entity_aliases.items():
-            for a in set([ent] + als):
+            for a in als:
                 na = norm_text(a)
                 if na:
-                    alias_pairs.append((na, ent))
-        alias_pairs.sort(key=lambda kv: (-len(kv[0]), kv[0]))
-        self._alias_pairs = alias_pairs
+                    self._alias_map[na] = ent
+                    self._max_alias_words = max(self._max_alias_words, len(na.split()))
 
     def ground_entity(self, question: str) -> tuple[str | None, str]:
-        nq = f" {norm_text(question)} "
-        for alias, ent in self._alias_pairs:
-            pat = f" {alias} "
-            if pat in nq:
-                masked = nq.replace(pat, " <ENT> ", 1).strip()
-                return ent, masked
-        return None, norm_text(question)
+        """O(len(question) * max_alias_words) longest-span entity grounding (scales to 100k+ entities)."""
+        toks = norm_text(question).split()
+        n = len(toks)
+        best = None  # (span_len, start, end, ent)
+        max_w = min(self._max_alias_words, n)
+        for span in range(max_w, 0, -1):
+            for i in range(n - span + 1):
+                cand = " ".join(toks[i:i + span])
+                ent = self._alias_map.get(cand)
+                if ent is not None:
+                    best = (span, i, i + span, ent)
+                    break
+            if best is not None:
+                break
+        if best is None:
+            return None, " ".join(toks)
+        _, s, e, ent = best
+        masked = " ".join(toks[:s] + ["<ENT>"] + toks[e:])
+        return ent, masked
 
     def traverse(self, start_entity: str, rel_chain: list[str]) -> tuple[list[str], float]:
+        """Exact O(active_nodes * avg_degree) sparse matrix-vector multi-hop traversal."""
         if start_entity not in self.e2i:
             return [], 0.0
-        v = np.zeros(len(self.entities), dtype=np.float64)
-        v[self.e2i[start_entity]] = 1.0
+        active = {self.e2i[start_entity]}
         for rel in rel_chain:
             inv = rel.startswith("~")
             rname = rel[1:] if inv else rel
             if rname not in self.r2i:
                 return [], 0.0
-            M = self.W_rel[self.r2i[rname]]
-            v = (M.T @ v) if inv else (M @ v)
-            mx = float(v.max()) if v.size else 0.0
-            if mx < 0.5:
+            adj = self._inv[self.r2i[rname]] if inv else self._fwd[self.r2i[rname]]
+            nxt: set[int] = set()
+            for u in active:
+                nbrs = adj.get(u)
+                if nbrs:
+                    nxt.update(nbrs)
+            if not nxt:
                 return [], 0.0
-            v = (v >= 0.5).astype(np.float64)
-        hits = [self.entities[i] for i in np.where(v >= 0.5)[0]]
-        return hits, float(v.max()) if hits else 0.0
+            active = nxt
+        hits = [self.entities[i] for i in sorted(active)]
+        return hits, 1.0 if hits else 0.0
 
     def answer(self, question: str) -> dict:
         ent, masked_q = self.ground_entity(question)
@@ -363,9 +409,6 @@ class NeuralKnowledgeReasoner:
             }
 
         top_score = ranked[0][1]
-        # Neuro-symbolic type-checked beam: only consider intents closely competitive with top-1
-        # (within 0.15 of top_score AND >= tau_sim), so clearly mismatched questions like
-        # "What currency does Apple use?" STILL refuse cleanly instead of falling back to "founder"!
         chosen = None
         for intent_name, sc in ranked[:3]:
             if sc < self.tau_sim or (top_score - sc) > 0.15:
@@ -407,16 +450,27 @@ class NeuralKnowledgeReasoner:
         lam: float = 0.75,
         tau_sim: float = 0.25,
         tau_margin: float = 0.02,
+        use_w_core: bool = True,
         **_ignored,
     ) -> "NeuralKnowledgeReasoner":
         ents = sorted({h for h, _, _ in triples} | {t for _, _, t in triples} | set(entity_aliases.keys()))
         rels = sorted({r for _, r, _ in triples})
         e2i = {e: i for i, e in enumerate(ents)}
-        r2i = {r: i for i, r in enumerate(rels)}
 
-        W_rel = np.zeros((len(rels), len(ents), len(ents)), dtype=np.float64)
+        # Pack triples into O(|Edges|) Sparse CSR arrays grouped by relation
+        by_rel: dict[str, list[tuple[int, int]]] = {r: [] for r in rels}
         for h, r, t in triples:
-            W_rel[r2i[r], e2i[t], e2i[h]] = 1.0
+            by_rel[r].append((e2i[h], e2i[t]))
+
+        rel_ptr = [0]
+        edge_src: list[int] = []
+        edge_dst: list[int] = []
+        for r in rels:
+            pairs = sorted(set(by_rel[r]))
+            for src, dst in pairs:
+                edge_src.append(src)
+                edge_dst.append(dst)
+            rel_ptr.append(len(edge_src))
 
         intent_to_chain: dict[str, list[str]] = {}
         train_pairs: list[tuple[str, str]] = []
@@ -426,11 +480,22 @@ class NeuralKnowledgeReasoner:
                 train_pairs.append((tmpl, intent_name))
 
         enc = ContrastiveSemanticEncoder.train(train_pairs, lam=lam)
-        return cls(ents, entity_aliases, rels, W_rel, enc, intent_to_chain, tau_sim=tau_sim, tau_margin=tau_margin)
+        if not use_w_core:
+            enc.W_core = np.zeros_like(enc.W_core)
+        return cls(
+            ents, entity_aliases, rels,
+            np.array(rel_ptr, dtype=np.int64),
+            np.array(edge_src, dtype=np.int64),
+            np.array(edge_dst, dtype=np.int64),
+            enc, intent_to_chain, tau_sim=tau_sim, tau_margin=tau_margin,
+        )
 
     def save(self, path: str) -> None:
+        # float32 represents integers up to 2^24 (16.7M entities) with zero precision loss
         tensors = {
-            "W_rel": self.W_rel,
+            "rel_ptr": self.rel_ptr.astype(np.float32),
+            "edge_src": self.edge_src.astype(np.float32),
+            "edge_dst": self.edge_dst.astype(np.float32),
             "enc.idf": self.intent_encoder.idf,
             "enc.W_proto": self.intent_encoder.W_proto,
             "enc.W_ridge": self.intent_encoder.W_ridge,
@@ -438,7 +503,8 @@ class NeuralKnowledgeReasoner:
         }
         meta = {
             "format": "weightsmith-nkmem-v1",
-            "entities": json.dumps(self.entities),
+            "sparse_csr": "1",
+            "entities": json.dumps(self.entities, ensure_ascii=False),
             "entity_aliases": json.dumps(self.entity_aliases, ensure_ascii=False),
             "relations": json.dumps(self.relations),
             "intent_to_chain": json.dumps(self.intent_to_chain),
@@ -464,7 +530,9 @@ class NeuralKnowledgeReasoner:
             entities=json.loads(m["entities"]),
             entity_aliases=json.loads(m["entity_aliases"]),
             relations=json.loads(m["relations"]),
-            W_rel=t["W_rel"],
+            rel_ptr=np.rint(t["rel_ptr"]).astype(np.int64),
+            edge_src=np.rint(t["edge_src"]).astype(np.int64),
+            edge_dst=np.rint(t["edge_dst"]).astype(np.int64),
             intent_encoder=enc,
             intent_to_chain=json.loads(m["intent_to_chain"]),
             tau_sim=float(m["tau_sim"]),

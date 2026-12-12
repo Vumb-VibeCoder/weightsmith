@@ -18,6 +18,7 @@ import numpy as np
 
 from .emotion import EmotionNet
 from .fuzzy import Facts, Sentiment
+from .genlm import CompiledCausalLM
 from .hybrid import HybridFrozenNet
 from .nkmem import NeuralKnowledgeReasoner
 from .tfm import Net
@@ -259,6 +260,37 @@ class NkmemPlugin(PluginModel):
             "refused": res["refused"],
             "reason": res.get("reason"),
             "latency_ms": round((time.perf_counter() - t0) * 1000.0, 4),
+        }
+
+
+@register_plugin("weightsmith-genlm-v1")
+class GenLMPlugin(PluginModel):
+    format_id = "weightsmith-genlm-v1"
+
+    def __init__(self, path: str, meta: dict):
+        super().__init__(path, meta)
+        self.lm = CompiledCausalLM.load(path)
+
+    def info(self) -> dict:
+        d = super().info()
+        d.update({
+            "vocab_size": len(self.lm.vocab),
+            "skills": self.lm.K,
+            "d_model": self.lm.d,
+            "max_reply_tokens": self.lm.S_max,
+            "params": self.lm.param_count,
+        })
+        return d
+
+    def predict(self, payload: Any) -> dict:
+        res = self.lm.generate(str(payload))
+        return {
+            "output": res["reply"],
+            "skill": res.get("skill"),
+            "tokens_generated": res["tokens_generated"],
+            "score": res["score"],
+            "refused": res["refused"],
+            "latency_ms": res["latency_ms"],
         }
 
 

@@ -8,7 +8,7 @@ description: Compile a rule-based task (arithmetic, comparisons, boolean/busines
 Requires Python 3 and NumPy (`pip install numpy`).
 
 ## Decide first (Router + Multi-Skill Pipelines)
-All 23 skills are organized into **5 end-to-end pipelines** with clean `.safetensors` metadata handoffs:
+All 24 skills are organized into **5 end-to-end pipelines** with clean `.safetensors` metadata handoffs:
 
 ### Pipeline A — Algorithmic Sequence Transformer (1-command, 0 training, 100% verified)
 `compile-transformer` (JSON spec -> weights) -> `verify-weights` (Head+MLP mutation + margins + `fp16/int8`) -> `build-tokenizer` (single-file `TokenizedNet`) -> `export-runtime` (ONNX/C99/PyTorch) -> `package-and-benchmark` (`MODEL_CARD.md`) -> `runtime-app-shell` (HTTP API / Web UI / REPL).
@@ -18,8 +18,9 @@ All 23 skills are organized into **5 end-to-end pipelines** with clean `.safeten
 `emotion-nlp` (frozen Compositional Scope Backbone + scope-gated learned n-grams + optional LLM-teacher KD + DEV refusal calibration) -> `runtime-app-shell` (`PluginHost.predict(..., fallback=llm)` escalates ONLY refused/implicit cases).
 - Simple English binary sentiment or exact key-value fact lookup? Use `compile-from-data`.
 
-### Pipeline C — Open-Language Semantics, Long-Context (20k+ words) & Multi-Hop World Knowledge
-- Open-language paraphrases, implicit commonsense & 1-4 hop world-knowledge reasoning -> `compile-knowledge-reasoner` (`weightsmith/nkmem.py`, compiled `W_rel` + closed-form dual-kernel ridge + `W_core` into ONE `weightsmith-nkmem-v1` `.safetensors`) -> `runtime-app-shell` (with fallback cascade for unknown facts).
+### Pipeline C — Compiled Autoregressive Chatbot, Open-Language, Long-Context (20k+ words) & Sparse Multi-Hop KG
+- **Compiled Autoregressive Causal Transformer Chatbot (zero SGD, token-by-token generation)** -> `compile-chatbot` (`weightsmith/genlm.py`, `weightsmith-genlm-v1`, optional KG slot grounding) -> `runtime-app-shell`.
+- Open-language paraphrases, implicit commonsense & 1-4 hop world-knowledge reasoning (O(|Edges|) Sparse CSR scaling to 20,000+ entities) -> `compile-knowledge-reasoner` (`weightsmith/nkmem.py`, `weightsmith-nkmem-v1`) -> `runtime-app-shell`.
 - Arbitrarily long documents (1k-50k+ words) & multi-hop cross-document needle QA -> `long-context-memory` (`LongContextMemory`, `O(N)` linear-time entity-anchored multi-hop retrieval + 0%-hallucination refusal).
 
 ### Pipeline D — Hybrid Rule + Learned/Distilled Models
@@ -32,12 +33,13 @@ All 23 skills are organized into **5 end-to-end pipelines** with clean `.safeten
 - Small trained toy LM + rank-one surgical fixes -> `train-from-scratch` / `build-tiny-llm` -> `direct-weight-edit` -> `eval-gate` -> `self-improve-loop`.
 
 Quick routing:
+- Build a small autoregressive token-generating chatbot by compiling weights directly (no SGD)? -> `skills/compile-chatbot`.
 - Sequence algorithm (max, min, count, span, extremum triage, shift, reverse, addmod)? -> `skills/compile-transformer`.
 - Emotion / sentiment (Vietnamese or English, negation, contrast, slang, sarcasm, emoji)? -> `skills/emotion-nlp`.
-- Open-language paraphrases / implicit commonsense / multi-hop world-knowledge QA? -> `skills/compile-knowledge-reasoner`.
+- Open-language paraphrases / implicit commonsense / sparse multi-hop world-knowledge QA (up to 20k+ entities)? -> `skills/compile-knowledge-reasoner`.
 - Long documents (1,000-50,000+ words) / multi-hop cross-doc retrieval? -> `skills/long-context-memory`.
 - Serve / demo / cascade ANY produced `.safetensors` or `.onnx` model? -> `skills/runtime-app-shell`.
-- Unbounded open-ended chat or unknown world facts not compiled into KG/context? -> refuse locally (`refused=True`) and cascade to a large LLM; never fabricate.
+- Unbounded creative writing or unknown world facts not compiled into KG/context? -> refuse locally (`refused=True`) and cascade to a large LLM; never fabricate.
 
 ## Steps (repo root = directory containing `weightsmith/`; run with `PYTHONPATH=<repo root>`)
 1. Write the task as an IR file `prog.ir`. Grammar (one statement per line, `#` comments):

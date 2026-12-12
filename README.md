@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**Weightsmith** is a zero-dependency (Python + NumPy) toolkit and **23-skill agent architecture** that lets an LLM compile algorithmic transformers, bilingual emotion models, open-language multi-hop knowledge reasoners, linear-time long-context readers, and verified `.safetensors` weights — then verify, benchmark, export to **ONNX / C99 / PyTorch**, and serve them via a built-in **Runtime Plug-in App Shell**.
+**Weightsmith** is a zero-dependency (Python + NumPy) toolkit and **24-skill agent architecture** that lets an LLM compile **autoregressive causal Transformer chatbots (zero SGD)**, algorithmic transformers, bilingual emotion models, sparse 20k-entity multi-hop knowledge reasoners, linear-time long-context readers, and verified `.safetensors` weights — then verify, benchmark, export to **ONNX / C99 / PyTorch**, and serve them via a built-in **Runtime Plug-in App Shell**.
 
 ---
 
@@ -14,8 +14,8 @@ Point any coding agent at `skills/weightsmith/SKILL.md`:
    `compile-transformer` (`spec.json` -> weights) -> `verify-weights` (Head + MLP mutation, margins, `fp32/fp16/int8`) -> `build-tokenizer` (`TokenizedNet`) -> `export-runtime` (ONNX opset 13 / C99 / PyTorch) -> `package-and-benchmark` (`MODEL_CARD.md`) -> `runtime-app-shell`.
 2. **Pipeline B — Bilingual Emotion & Sentiment NLP (Vietnamese + English, 6 classes)**
    `emotion-nlp` (frozen Compositional Scope Backbone + scope-gated learned word/char n-grams + optional LLM-teacher KL distillation + DEV refusal calibration) -> `runtime-app-shell` (`Small-Model -> LLM Cascade`).
-3. **Pipeline C — Open-Language Semantics, Long-Context (20k+ words) & Multi-Hop World Knowledge**
-   `compile-knowledge-reasoner` (compiled `W_rel` relation matrix algebra + closed-form dual-kernel ridge `W_proto/W_ridge/W_core` into ONE `weightsmith-nkmem-v1` `.safetensors`) + `long-context-memory` (`O(N)` entity-anchored 3-hop associative reader) -> `runtime-app-shell`.
+3. **Pipeline C — Compiled Autoregressive Chatbot, Sparse 20k-Entity KG & Long-Context (20k+ words)**
+   `compile-chatbot` (`weightsmith/genlm.py` — 2-layer causal Transformer generating token-by-token until `<eos>` / `<refuse>`, zero SGD) + `compile-knowledge-reasoner` (`O(|Edges|)` Sparse CSR `W_rel` + closed-form dual-kernel ridge `W_proto/W_ridge/W_core`) + `long-context-memory` (`O(N)` entity-anchored 3-hop associative reader) -> `runtime-app-shell`.
 4. **Pipeline D — Hybrid Frozen-Rule Backbone + Learned/Distilled Head**
    `compile-transformer` / `compose-transformer` -> `hybrid-freeze-finetune` (0.0 backbone drift guaranteed) -> `runtime-app-shell`.
 5. **Pipeline E — Boolean/Arithmetic IR, FSMs & Surgical Weight Editing**
@@ -49,25 +49,33 @@ Run all benchmarks directly from the repo root:
 - `python3 examples/full_stack_benchmark.py`
 - `python3 examples/emotion_benchmark.py`
 - `python3 examples/open_long_reason_benchmark.py`
+- `python3 examples/genlm_and_scale_benchmark.py`
 - `python3 examples/app_shell_benchmark.py`
 - `python3 examples/tfm_demo.py`
 
-### 1. Rule-Written & Spec-Compiled Transformers (`V=6, L=5`, all 9,330 sequences / 44,790 positions)
+### 1. Compiled Autoregressive Causal Transformer Chatbot (`weightsmith/genlm.py`, ZERO SGD)
+- **Architecture**: 2-layer causal Transformer (`Wq/Wk/Wv/Wo` + `step_decode` MLP + `decoder` AND-MLP + `W_lm_head` + dual-kernel semantic encoder), **160,498 params**, **`665 KB`** `.safetensors`, **15.3 ms** compile, **MD5 byte-identical**.
+- **Measured accuracy**: Seen skills **`8/8 (100%)`** · Unseen VI+EN paraphrases **`15/16 (93.8% recall, 100% precision)`** · KG-grounded multi-hop chat **`6/6 (100%)`** · OOD/unknown refusal **`6/6 (100%, 0% hallucination)`**.
+- **Autoregressive decode throughput**: **`1,896 tokens/s`** on CPU.
+
+### 2. Sparse CSR Scalability (20,000 Entities), Independent MetaQA-Style KG & Long-Context (`nkmem.py`)
+| Benchmark | Baseline | Weightsmith `nkmem` (ours) | Speed / Size |
+|---|---|---|---|
+| **Sparse CSR `W_rel` @ 20,000 entities (30k edges)** | Dense fp32: `9,155 MB (9.1 GB)` | **`506.6 KB` (`18,507x` smaller)** · `200/200` 3-hop | `216 ms` compile · **`0.21 ms / 3-hop q`** |
+| **Independent MetaQA-Style Movie KG (5k ent, 0 domain patches)** | — | **`250/300` answered (`100%` precision)** · `30/30` unansw. refused | Strange 30: `20/30` refused, `10/30` partial-match miss |
+| **Open-Language Implicit Commonsense (VI+EN, 0 keywords)** | Exact `0/12` · TF-IDF `11/12` | **`12/12 (100%)`** · OOD refused `4/4` | closed-form, 0 seed |
+| **Long-Context Single Needle (1k -> 20k words, 5 depths)** | Truncated 256w: `5/20 (25%)` | **`20/20 (100%)`** (linear `O(N)`) | `4.7 ms` (1k) -> `87.6 ms` (20k) |
+| **Long-Context 3-Hop Cross-Doc QA @ 10,000 words** | Single-Hop: `0/4 (0%)` | **`4/4 (100%)`** · Unansw. refused `4/4` | **`0.56 ms / query`** |
+| **World-Knowledge Reasoning (1/2/3/4-hop + Inverse + Refusal)** | `fuzzy.Facts`: `0/24` QA | **`32/32 (100%)`** (`0%` hallucination) | `17 ms` compile · `198 KB` · **`2,551 q/s`** |
+
+### 3. Rule-Written & Spec-Compiled Transformers (`V=6, L=5`, all 9,330 sequences / 44,790 positions)
 | Model | Wrong | Head Mut | MLP Mut | Min Margin | `fp32/fp16/int8` | NumPy | ONNX Runtime | Native C99 (`gcc -O3`) |
 |---|---:|---:|---:|---:|---|---:|---:|---:|
 | `max_model(6,5)` | **0** | **29/29** | **6/6** | `1.0000` | PASS / PASS / PASS | 12,733 seq/s | 5,716 seq/s | **210,082 seq/s (16.5x)** |
 | `span_model(6,5)` (2L, 4H) | **0** | 94/96 | **84/84** | `1.0000` | PASS / PASS / PASS | 4,416 seq/s | 2,617 seq/s | **43,148 seq/s (9.8x)** |
 | `extremum_triage` (from JSON spec) | **0** | **58/58** | **28/28** | `1.0000` | PASS / PASS / PASS | 6,990 seq/s | 13,386 seq/s | **98,518 seq/s** |
 
-### 2. Open-Language Semantics, 20k-Word Long-Context & Multi-Hop World Knowledge (`nkmem.py`)
-| Benchmark | Baseline | Weightsmith `nkmem` (ours) | Speed / Size |
-|---|---|---|---|
-| **Open-Language Implicit Commonsense (VI+EN, 0 keywords)** | Exact `0/12` · TF-IDF `11/12` | **`12/12 (100%)`** · OOD refused `4/4` | closed-form, 0 seed |
-| **Long-Context Single Needle (1k -> 20k words, 5 depths)** | Truncated 256w: `5/20 (25%)` | **`20/20 (100%)`** (linear `O(N)`) | `4.5 ms` (1k) -> `83.1 ms` (20k) |
-| **Long-Context 3-Hop Cross-Doc QA @ 10,000 words** | Single-Hop: `0/4 (0%)` | **`4/4 (100%)`** · Unansw. refused `4/4` | **`0.53 ms / query`** |
-| **World-Knowledge Reasoning (1/2/3/4-hop + Inverse + Refusal)** | `fuzzy.Facts`: `0/24` QA | **`32/32 (100%)`** (`0%` hallucination) | `18 ms` compile · `267 KB` · **`2,451 q/s`** |
-
-### 3. Bilingual Emotion Model (`emotion-nlp`, VI + EN, 6 classes, 250 KB `.safetensors`)
+### 4. Bilingual Emotion Model (`emotion-nlp`, VI + EN, 6 classes, 250 KB `.safetensors`)
 Strict split: Train=154, Dev=30, Held-out Test=72, Hard Diagnostics=74 + 6 OOD:
 | Model | Held-out Test | Macro-F1 | Hard Diag (74) | Neg | DNeg | Contrast | VI Slang | Sarcasm | Emoji | Domain Slang | OOD Refuse |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -77,11 +85,11 @@ Strict split: Train=154, Dev=30, Held-out Test=72, Hard Diagnostics=74 + 6 OOD:
 | **`EmotionNet v2 + KD`** | **100.0%** | **1.000** | **73/74 (98.6%)** | **12/12** | **10/10** | **16/16** | **12/12** | **8/8** | **10/10** | **5/6** | **6/6** |
 
 - **Selective Refusal (`tau=0.620`)**: **100.00%** accuracy on answered test cases, **6/6** OOD refused, **10/10** zero-keyword implicit pragmatic probes safely refused (`None`) for LLM escalation.
-- **Throughput**: **2,241 texts/s** (`446 µs/text`), byte-identical MD5 across builds.
+- **Throughput**: **2,472 texts/s** (`405 µs/text`), byte-identical MD5 across builds.
 
-### 4. Hybrid Frozen Backbone (`hybrid-freeze-finetune`) & App Shell (`runtime-app-shell`)
+### 5. Hybrid Frozen Backbone (`hybrid-freeze-finetune`) & App Shell (`runtime-app-shell`)
 - **Hybrid 4-class triage (`N_train=240`, `N_test=2,000`)**: `ScratchMLP` 66.7% -> `HybridFrozenNet (supervised)` **96.3%** -> `HybridFrozenNet (teacher KD)` **98.6%** (**+31.9 pts**, `0.0` backbone drift, `0/7,776` rule errors).
-- **Runtime App Shell HTTP `/predict`**: **452.3 req/s** (`p50 = 1.96 ms`, `p95 = 3.31 ms`) serving `.safetensors` (`tfm`, `tokenized`, `emotion`, `nkmem`, `hybrid`) + `.onnx` plugins simultaneously with built-in Web UI and fallback cascade.
+- **Runtime App Shell HTTP `/predict`**: **557.5 req/s** (`p50 = 1.80 ms`, `p95 = 2.13 ms`) serving `.safetensors` (`genlm`, `nkmem`, `tfm`, `tokenized`, `emotion`, `hybrid`) + `.onnx` plugins simultaneously with built-in Web UI and fallback cascade.
 
 ---
 
