@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**Weightsmith** is a zero-dependency (Python + NumPy) toolkit and **24-skill agent architecture** that lets an LLM compile **autoregressive causal Transformer chatbots (zero SGD)**, algorithmic transformers, bilingual emotion models, sparse 20k-entity multi-hop knowledge reasoners, linear-time long-context readers, and verified `.safetensors` weights — then verify, benchmark, export to **ONNX / C99 / PyTorch**, and serve them via a built-in **Runtime Plug-in App Shell**.
+**Weightsmith** is a zero-dependency (Python + NumPy) toolkit and **25-skill agent architecture** that lets an LLM compile **autoregressive causal Transformer chatbots (zero SGD)**, **analytically synthesize 1.1M+ deep MLP weights without backprop**, algorithmic transformers, bilingual emotion models, sparse 20k-entity multi-hop knowledge reasoners, linear-time long-context readers, and verified `.safetensors` weights — then verify, benchmark, export to **ONNX / C99 / PyTorch**, and serve them via a built-in **Runtime Plug-in App Shell**.
 
 ---
 
@@ -50,8 +50,17 @@ Run all benchmarks directly from the repo root:
 - `python3 examples/emotion_benchmark.py`
 - `python3 examples/open_long_reason_benchmark.py`
 - `python3 examples/genlm_and_scale_benchmark.py`
+- `python3 examples/synth_vs_backprop_benchmark.py`
 - `python3 examples/app_shell_benchmark.py`
 - `python3 examples/tfm_demo.py`
+
+### 0. Analytic Zero-SGD Deep Weight Synthesis vs Adam Backprop (`weightsmith/synth.py`)
+| Task | Zero-Data (`ConceptToWeights`) | Zero-SGD (`AnalyticDeepNet`) | Adam `BackpropMLP` | Honest Verdict |
+|---|---|---|---|---|
+| **2D 4-Cluster Geometry (2k test)** | **98.95%** (`0.3 ms`, 472 p) | **99.00%** (`55 ms`, 17.9K p) | 99.15% (`471 ms`) | Zero-Data/Zero-SGD ~ties Adam, 10x–1500x faster |
+| **8x8 Noisy Shifted Digits (64D, 10 cls)** | — | **86.50%** (`1.30 s`, **1,136,650 p**, MD5=True) | **88.50%** (`2.72 s`, 85K p) | Synthesizes **1.13M params with 0 SGD**, within 2 pts |
+| **Noisy Tabular (20D, 4% label noise)** | — | 66.00% (`183 ms`, 145K p) | **70.90%** (`2.01 s`, 38.8K p) | Backprop +4.9 pts (prunes 12 noise dims) |
+| **4-Way Parity in 12D (8 noise dims)** | — | **55.50%** (`720 ms`, 541K p) | **95.60%** (`1.96 s`, 18.4K p) | **Backprop wins (+40.1 pts)** — hidden high-order feature learning still requires SGD |
 
 ### 1. Compiled Autoregressive Causal Transformer Chatbot (`weightsmith/genlm.py`, ZERO SGD)
 - **Architecture**: 2-layer causal Transformer (`Wq/Wk/Wv/Wo` + `step_decode` MLP + `decoder` AND-MLP + `W_lm_head` + dual-kernel semantic encoder), **160,498 params**, **`665 KB`** `.safetensors`, **15.3 ms** compile, **MD5 byte-identical**.

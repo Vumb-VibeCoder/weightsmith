@@ -21,6 +21,7 @@ from .fuzzy import Facts, Sentiment
 from .genlm import CompiledCausalLM
 from .hybrid import HybridFrozenNet
 from .nkmem import NeuralKnowledgeReasoner
+from .synth import AnalyticDeepNet
 from .tfm import Net
 from .tokenizer import TokenizedNet
 
@@ -291,6 +292,38 @@ class GenLMPlugin(PluginModel):
             "score": res["score"],
             "refused": res["refused"],
             "latency_ms": res["latency_ms"],
+        }
+
+
+@register_plugin("weightsmith-synth-v1")
+class SynthPlugin(PluginModel):
+    format_id = "weightsmith-synth-v1"
+
+    def __init__(self, path: str, meta: dict):
+        super().__init__(path, meta)
+        self.net = AnalyticDeepNet.load(path)
+
+    def info(self) -> dict:
+        d = super().info()
+        d.update({
+            "layers": len(self.net.layers),
+            "widths": json.loads(self.meta.get("widths", "[]")),
+            "num_classes": self.net.num_classes,
+            "params": self.net.param_count,
+        })
+        return d
+
+    def predict(self, payload: Any) -> dict:
+        t0 = time.perf_counter()
+        vec = [float(x) for x in payload.split()] if isinstance(payload, str) else [float(x) for x in payload]
+        X = np.asarray([vec], dtype=np.float64)
+        logits = self.net.forward(X)[0]
+        cls_id = int(np.argmax(logits))
+        return {
+            "output": cls_id,
+            "logits": [round(float(v), 4) for v in logits],
+            "refused": False,
+            "latency_ms": round((time.perf_counter() - t0) * 1000.0, 4),
         }
 
 

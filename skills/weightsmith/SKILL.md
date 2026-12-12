@@ -8,7 +8,7 @@ description: Compile a rule-based task (arithmetic, comparisons, boolean/busines
 Requires Python 3 and NumPy (`pip install numpy`).
 
 ## Decide first (Router + Multi-Skill Pipelines)
-All 24 skills are organized into **5 end-to-end pipelines** with clean `.safetensors` metadata handoffs:
+All 25 skills are organized into **5 end-to-end pipelines** with clean `.safetensors` metadata handoffs:
 
 ### Pipeline A — Algorithmic Sequence Transformer (1-command, 0 training, 100% verified)
 `compile-transformer` (JSON spec -> weights) -> `verify-weights` (Head+MLP mutation + margins + `fp16/int8`) -> `build-tokenizer` (single-file `TokenizedNet`) -> `export-runtime` (ONNX/C99/PyTorch) -> `package-and-benchmark` (`MODEL_CARD.md`) -> `runtime-app-shell` (HTTP API / Web UI / REPL).
@@ -23,8 +23,9 @@ All 24 skills are organized into **5 end-to-end pipelines** with clean `.safeten
 - Open-language paraphrases, implicit commonsense & 1-4 hop world-knowledge reasoning (O(|Edges|) Sparse CSR scaling to 20,000+ entities) -> `compile-knowledge-reasoner` (`weightsmith/nkmem.py`, `weightsmith-nkmem-v1`) -> `runtime-app-shell`.
 - Arbitrarily long documents (1k-50k+ words) & multi-hop cross-document needle QA -> `long-context-memory` (`LongContextMemory`, `O(N)` linear-time entity-anchored multi-hop retrieval + 0%-hallucination refusal).
 
-### Pipeline D — Hybrid Rule + Learned/Distilled Models
-`compile-transformer` or `compose-transformer` (build exact frozen backbone) -> `hybrid-freeze-finetune` (freeze backbone, train/distill neural head on noisy signals, assert 0.0 backbone drift) -> `runtime-app-shell` (mount `weightsmith-hybrid-v1`).
+### Pipeline D — Analytic Zero-SGD Deep Weight Synthesis & Hybrid Models
+- **Analytic Zero-SGD / Zero-Data Deep Weight Synthesis (up to 1.1M+ params, 0 backprop)** -> `synthesize-weights` (`weightsmith/synth.py`, `weightsmith-synth-v1`; automatically documents when to switch to Backprop for hidden high-order feature selection).
+- Frozen rule backbone + trained/distilled head -> `compile-transformer` / `compose-transformer` -> `hybrid-freeze-finetune` -> `runtime-app-shell`.
 - For syntax/cue detection on UD data: `hybrid-cues`.
 
 ### Pipeline E — Exact Boolean/Arithmetic IR, FSMs & Direct Weight Editing
@@ -33,6 +34,7 @@ All 24 skills are organized into **5 end-to-end pipelines** with clean `.safeten
 - Small trained toy LM + rank-one surgical fixes -> `train-from-scratch` / `build-tiny-llm` -> `direct-weight-edit` -> `eval-gate` -> `self-improve-loop`.
 
 Quick routing:
+- Synthesize 10K–1.1M+ deep MLP weights analytically without SGD (or check if Backprop is needed)? -> `skills/synthesize-weights`.
 - Build a small autoregressive token-generating chatbot by compiling weights directly (no SGD)? -> `skills/compile-chatbot`.
 - Sequence algorithm (max, min, count, span, extremum triage, shift, reverse, addmod)? -> `skills/compile-transformer`.
 - Emotion / sentiment (Vietnamese or English, negation, contrast, slang, sarcasm, emoji)? -> `skills/emotion-nlp`.
