@@ -19,6 +19,7 @@ import numpy as np
 from .emotion import EmotionNet
 from .fuzzy import Facts, Sentiment
 from .hybrid import HybridFrozenNet
+from .nkmem import NeuralKnowledgeReasoner
 from .tfm import Net
 from .tokenizer import TokenizedNet
 
@@ -226,6 +227,37 @@ class HybridPlugin(PluginModel):
             "output": cls_id,
             "confidence": round(float(probs[cls_id]), 4),
             "refused": False,
+            "latency_ms": round((time.perf_counter() - t0) * 1000.0, 4),
+        }
+
+
+@register_plugin("weightsmith-nkmem-v1")
+class NkmemPlugin(PluginModel):
+    format_id = "weightsmith-nkmem-v1"
+
+    def __init__(self, path: str, meta: dict):
+        super().__init__(path, meta)
+        self.kg = NeuralKnowledgeReasoner.load(path)
+
+    def info(self) -> dict:
+        d = super().info()
+        d.update({
+            "entities": len(self.kg.entities),
+            "relations": len(self.kg.relations),
+            "intents": len(self.kg.intent_to_chain),
+        })
+        return d
+
+    def predict(self, payload: Any) -> dict:
+        t0 = time.perf_counter()
+        res = self.kg.answer(str(payload))
+        return {
+            "output": res["answer"],
+            "entity": res.get("entity"),
+            "chain": res.get("chain", []),
+            "hops": res.get("hops", 0),
+            "refused": res["refused"],
+            "reason": res.get("reason"),
             "latency_ms": round((time.perf_counter() - t0) * 1000.0, 4),
         }
 

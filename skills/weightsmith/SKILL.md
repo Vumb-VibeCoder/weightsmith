@@ -8,21 +8,25 @@ description: Compile a rule-based task (arithmetic, comparisons, boolean/busines
 Requires Python 3 and NumPy (`pip install numpy`).
 
 ## Decide first (Router + Multi-Skill Pipelines)
-All 20 skills are organized into **4 end-to-end pipelines** with clean `.safetensors` metadata handoffs:
+All 23 skills are organized into **5 end-to-end pipelines** with clean `.safetensors` metadata handoffs:
 
 ### Pipeline A — Algorithmic Sequence Transformer (1-command, 0 training, 100% verified)
-`compile-transformer` (JSON spec -> weights) -> `verify-weights` (Head+MLP mutation + margins + fp16/int8) -> `build-tokenizer` (single-file `TokenizedNet`) -> `export-runtime` (ONNX/C99/PyTorch) -> `package-and-benchmark` (`MODEL_CARD.md`) -> `runtime-app-shell` (HTTP API / Web UI / REPL).
+`compile-transformer` (JSON spec -> weights) -> `verify-weights` (Head+MLP mutation + margins + `fp16/int8`) -> `build-tokenizer` (single-file `TokenizedNet`) -> `export-runtime` (ONNX/C99/PyTorch) -> `package-and-benchmark` (`MODEL_CARD.md`) -> `runtime-app-shell` (HTTP API / Web UI / REPL).
 - Need custom low-level heads/MLPs not in `spec_compile`? Start with `write-transformer` + `compose-transformer`, then pass the `Net` into `verify-weights` and `package-and-benchmark`.
 
 ### Pipeline B — Bilingual Emotion & Sentiment NLP (VI + EN, refusal cascade)
 `emotion-nlp` (frozen Compositional Scope Backbone + scope-gated learned n-grams + optional LLM-teacher KD + DEV refusal calibration) -> `runtime-app-shell` (`PluginHost.predict(..., fallback=llm)` escalates ONLY refused/implicit cases).
 - Simple English binary sentiment or exact key-value fact lookup? Use `compile-from-data`.
 
-### Pipeline C — Hybrid Rule + Learned/Distilled Models
+### Pipeline C — Open-Language Semantics, Long-Context (20k+ words) & Multi-Hop World Knowledge
+- Open-language paraphrases, implicit commonsense & 1-4 hop world-knowledge reasoning -> `compile-knowledge-reasoner` (`weightsmith/nkmem.py`, compiled `W_rel` + closed-form dual-kernel ridge + `W_core` into ONE `weightsmith-nkmem-v1` `.safetensors`) -> `runtime-app-shell` (with fallback cascade for unknown facts).
+- Arbitrarily long documents (1k-50k+ words) & multi-hop cross-document needle QA -> `long-context-memory` (`LongContextMemory`, `O(N)` linear-time entity-anchored multi-hop retrieval + 0%-hallucination refusal).
+
+### Pipeline D — Hybrid Rule + Learned/Distilled Models
 `compile-transformer` or `compose-transformer` (build exact frozen backbone) -> `hybrid-freeze-finetune` (freeze backbone, train/distill neural head on noisy signals, assert 0.0 backbone drift) -> `runtime-app-shell` (mount `weightsmith-hybrid-v1`).
 - For syntax/cue detection on UD data: `hybrid-cues`.
 
-### Pipeline D — Exact Boolean/Arithmetic IR, FSMs & Direct Weight Editing
+### Pipeline E — Exact Boolean/Arithmetic IR, FSMs & Direct Weight Editing
 - Arithmetic/comparison/boolean rules -> `compile-weights` (IR below) -> `export-weights`.
 - State machines / format validators -> `compile-fsm`.
 - Small trained toy LM + rank-one surgical fixes -> `train-from-scratch` / `build-tiny-llm` -> `direct-weight-edit` -> `eval-gate` -> `self-improve-loop`.
@@ -30,8 +34,10 @@ All 20 skills are organized into **4 end-to-end pipelines** with clean `.safeten
 Quick routing:
 - Sequence algorithm (max, min, count, span, extremum triage, shift, reverse, addmod)? -> `skills/compile-transformer`.
 - Emotion / sentiment (Vietnamese or English, negation, contrast, slang, sarcasm, emoji)? -> `skills/emotion-nlp`.
+- Open-language paraphrases / implicit commonsense / multi-hop world-knowledge QA? -> `skills/compile-knowledge-reasoner`.
+- Long documents (1,000-50,000+ words) / multi-hop cross-doc retrieval? -> `skills/long-context-memory`.
 - Serve / demo / cascade ANY produced `.safetensors` or `.onnx` model? -> `skills/runtime-app-shell`.
-- General knowledge or open-ended chat ("answer any question")? -> not possible with this repo; say so and stop. The trainers here are toy-sized.
+- Unbounded open-ended chat or unknown world facts not compiled into KG/context? -> refuse locally (`refused=True`) and cascade to a large LLM; never fabricate.
 
 ## Steps (repo root = directory containing `weightsmith/`; run with `PYTHONPATH=<repo root>`)
 1. Write the task as an IR file `prog.ir`. Grammar (one statement per line, `#` comments):
